@@ -171,7 +171,7 @@ def dashboard_view():
                 st.session_state.project_id = project['id']
                 st.session_state.project_name = project['name']
                 try:
-                    load_review(store.paths(project['id'])[0])
+                    load_review(store.restore_outputs(project['id']))
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Could not open project: {exc}")
@@ -216,7 +216,12 @@ def processing_view():
             job["messages"].append(message)
         elif kind == "complete":
             job["status"] = "complete"
-            store.update(job["id"], status="complete")
+            try:
+                store.publish_outputs(job["id"])
+            except Exception as exc:
+                job["status"] = "error"
+                job["error"] = "Could not save project to Supabase: " + str(exc)
+                store.update(job["id"], status="failed", error=job["error"][:500])
         elif kind == "error":
             job["status"] = "error"
             job["error"] = message
@@ -404,7 +409,11 @@ init()
 if sign_in():
     # Runs on authenticated page requests; also schedule the cleanup command on Render
     # if strict deletion timing is required.
-    store.cleanup_expired()
+    try:
+        store.cleanup_expired()
+    except Exception as exc:
+        st.error(f"Project storage unavailable: {exc}")
+        st.stop()
     header()
     if st.session_state.view == "dashboard":
         dashboard_view()
