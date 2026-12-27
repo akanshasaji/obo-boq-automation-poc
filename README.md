@@ -1,91 +1,142 @@
 # OBO BOQ Studio
 
-**AI-assisted cable-support BOQ preparation | Streamlit proof of concept**
+**AI-assisted cable-support BOQ preparation | Streamlit Community Cloud proof of concept**
 
-> **Status:** Internal engineering-review POC, not an autonomous quotation or pricing system. Engineers must validate substitutions, quantities, accessories and specification deviations before export.
+> **Status:** Internal engineering-review POC. This is not an autonomous engineering approval, pricing, or quotation system. Engineers must verify article suitability, substitutions, quantities, accessories, and specification deviations before export.
 
-## 1. Purpose
+## 1. Purpose and scope
 
-OBO India engineers currently interpret customer enquiries, identify compatible OBO catalogue articles, reconcile quantities, and prepare BOQs manually. Customer descriptions often differ from catalogue terminology and can omit critical dimensions, finish, installation or compatibility requirements.
+OBO India engineers interpret customer enquiries, identify suitable OBO articles, reconcile quantities, and prepare bills of quantities (BOQs). Customer specifications may not directly match catalogue products and may omit dimensions, finishes, load requirements, or accessory details.
 
-OBO BOQ Studio accelerates this work by extracting requirements from an Excel enquiry, retrieving candidate articles from a controlled article index, proposing technical solutions, and presenting them for engineer approval. It exports approved technical BOQ lines into an OBO workbook. **It does not calculate prices or guarantee technical compliance.**
+OBO BOQ Studio assists with this workflow:
 
-### Current scope
-
-- Excel (`.xlsx`) customer enquiries. **PDF input is a future objective, not a currently implemented upload format.**
-- Stage 1: structured requirement extraction, scope classification, source references and validation.
-- Stage 2: article retrieval, matching, identity verification, technical deviations, alternatives and quantity reconciliation.
-- Engineer review: choose a candidate, inspect its catalogue description and warnings, edit quantity, approve/reject, optionally add supported accessory components with explicit quantities.
-- Project dashboard: create, reopen, and manually delete projects; best-effort deletion after five days.
-- Excel export: project name on cover, blank customer address, approved technical lines with article type/number/description/quantity and units, retained T&C sheet. No price calculations.
+- **Input:** Excel (`.xlsx`) customer enquiries. PDF ingestion is not implemented.
+- **Stage 1:** Extract structured requirements, scope decisions, source references, ambiguities, and validation results.
+- **Stage 2:** Retrieve candidate articles, propose matches and alternatives, verify identities, document deviations, and reconcile quantities.
+- **Engineer review:** Inspect exact catalogue descriptions, select an article, adjust quantities, approve/reject, and explicitly include additional components when appropriate.
+- **Export:** Produce an OBO-styled technical BOQ using approved selections only. Pricing is not calculated.
+- **Project management:** Create, reopen, and manually delete projects; retain project data in Supabase rather than relying on the Streamlit container filesystem.
 
 ## 2. User workflow
 
 ```text
 Shared-password login
-  -> Projects dashboard
-      -> Create project -> upload .xlsx -> processing screen
-          -> Stage 1 -> Stage 2 -> review suggestions
-      -> Open existing project -> resume review (no new AI call)
-  -> Select article / inspect alternatives and deviations
-  -> Enter quantities and optional additional components
-  -> Approve or reject -> download technical BOQ (.xlsx)
+    |
+    v
+Projects dashboard <------------------------------+
+    |                                              |
+    +-- New project -> upload .xlsx -> processing  |
+    |                   |                          |
+    |                   +-> Stage 1 -> Stage 2     |
+    |                              |               |
+    +-- Existing project ---------+               |
+                                   v               |
+                           Engineer review         |
+                           - Select article        |
+                           - Read deviations       |
+                           - Edit quantity/unit    |
+                           - Include accessories   |
+                           - Approve/reject        |
+                                   |               |
+                                   v               |
+                         Download technical BOQ ---+
 ```
 
-**Important:** Alternatives are mutually exclusive choices for the main article. Additional components are separate BOQ lines, not alternatives. Do not assume that the presence of an accessory candidate means its quantity or compatibility has been confirmed.
+**Alternatives vs. components:** The primary article selector represents mutually exclusive alternatives. Additional components (such as connectors) are separate BOQ lines and require explicit engineer inclusion and quantity confirmation. An AI-suggested accessory is not automatically approved.
 
-## 3. Architecture and code map
+## 3. Architecture
 
-Streamlit is both the web UI and the server-side Python application. There is no separate REST API, queue service or database in the current POC. The engineering modules are intentionally kept independent of the UI.
+Streamlit provides the interface **and** runs server-side Python. No separate FastAPI server or job queue is currently required.
+
+```text
+Browser
+  -> Streamlit (frontend/app.py)
+      -> engine/pipeline.py
+          -> Stage 1 requirement extraction (OpenAI)
+          -> Stage 2 article matching (OpenAI + local article index)
+          -> local temporary processing files
+      -> frontend/project_store.py
+          -> frontend/supabase_storage.py
+              -> Supabase PostgreSQL: project metadata and revisions
+              -> Supabase private Storage bucket: enquiry and output files
+      -> frontend/review_data.py: validated article descriptions/review model
+      -> frontend/exporter.py: approved technical Excel BOQ
+```
+
+The **engineering engine remains independent of storage and UI**. The pipeline processes local file paths. On completion, the application persists generated files to Supabase. Reopening a project restores stored files locally for the existing review adapter without another OpenAI run.
+
+### Repository map
 
 ```text
 obo-boq-automation-poc/
 ├── frontend/
-│   ├── app.py                 # Login, dashboard, upload, progress, review dialog, download
-│   ├── review_data.py         # Stage 2 JSON -> review rows; article lookup and validation
-│   ├── project_store.py       # Filesystem projects, approvals, cleanup and deletion
-│   └── exporter.py            # Writes approved technical lines to OBO Excel template
+│   ├── app.py                  # Login, dashboard, upload, progress, review, export
+│   ├── project_store.py        # Project lifecycle, review revisions, retention/deletion
+│   ├── supabase_storage.py     # Supabase API integration
+│   ├── review_data.py          # Stage 2 output -> review model, catalogue lookup
+│   └── exporter.py             # Approved technical BOQ -> Excel template
 ├── engine/
-│   ├── pipeline.py            # Orchestrates Stage 1 -> Stage 2
-│   ├── stage1/                # Extraction models, functions and constants
-│   ├── stage2/                # Retrieval/matching models, functions and constants
-│   └── stage1.py              # Legacy/compatibility file: inspect references before removing
+│   ├── pipeline.py             # Orchestrates Stage 1 and Stage 2
+│   ├── stage1/                 # Extraction functions, models, constants
+│   ├── stage2/                 # Matching functions, models, constants
+│   └── stage1.py               # Legacy/compatibility file; inspect before removing
+├── supabase/
+│   └── setup.sql               # Database schema and atomic review-revision function
 ├── data/
-│   ├── obo_article_index.npz  # Controlled article catalogue/index
-│   ├── boq_template.xlsx     # OBO export workbook
-│   ├── enquiries/            # Temporary uploaded files (ignored by Git)
-│   └── output/               # Temporary generated JSON/reviews (ignored by Git)
-├── tests/                    # Regression, project store, UI adapter and export tests
-├── run_pipeline.py           # CLI entry point for engine testing
+│   ├── obo_article_index.npz   # Controlled article index
+│   └── boq_template.xlsx      # OBO workbook template
+├── tests/                      # Unit, regression, export, and storage tests
+├── run_pipeline.py             # Standalone pipeline test runner
 ├── requirements.txt
+├── .env.example
 └── .gitignore
 ```
 
-The runtime storage root can be overridden using `OBO_STORAGE_ROOT`; consult `frontend/project_store.py` for the exact paths. On the current filesystem implementation, each project has a sanitized name plus a unique suffix, with `project.json`, generated Stage 1/Stage 2 outputs, and optionally `review_state.json`.
+**Generated enquiries and outputs are not source code** and must remain ignored by Git. Temporary working paths may be controlled by `OBO_STORAGE_ROOT`; see `project_store.py` for actual layout.
 
-### Key data contracts
+## 4. Data contracts and integrity
 
-- Stage 1 produces structured customer requirements with source references and ambiguities.
-- Stage 2 produces `stage2_offer_review.json`, `candidate_shortlists.json`, and `selected_systems.json`.
-- `frontend/review_data.py` maps these outputs into editable review rows. **Resolve descriptions and article identity by exact article number from the catalogue index**; never reuse one candidate's description for another article.
-- `review_state.json` holds saved engineer decisions and a revision counter. `project.json` holds project metadata/status. The original AI results remain separate from human decisions.
-- The exporter uses **approved** rows and explicitly included components only. Pending/rejected lines must not silently appear in the final BOQ.
+- Stage 1 produces structured requirements, extraction validation, and customer-source evidence.
+- Stage 2 produces `stage2_offer_review.json`, `candidate_shortlists.json`, and `selected_systems.json` (plus supporting outputs).
+- `review_data.py` resolves **article number, article type, description, and catalogue unit by exact article number** in `obo_article_index.npz`. Never reuse a different candidate's description.
+- The original AI outputs remain separate from engineer-approved review decisions.
+- Supabase Storage holds the uploaded enquiry and generated files. The `obo_projects` PostgreSQL table holds project metadata, status, counts, and review revision information. The database setup includes the `obo_save_review` function for revision-aware saves.
+- Only approved primary selections and explicitly included components are exported. Unresolved, pending, or rejected requirements must not be silently included.
 
-## 4. Local setup
+### Persistence lifecycle
 
-**Prerequisites:** Python 3.12 recommended, Git, an OpenAI API key, and authorized access to the OBO article index/template.
+1. **Create:** Save project metadata and uploaded enquiry; prepare a temporary local workspace.
+2. **Process:** Execute the existing pipeline against local files.
+3. **Complete:** Upload all required outputs to the private bucket, then mark the project complete. If persistence fails, do **not** mark it complete.
+4. **Reopen:** Read project metadata, restore saved outputs and review state, and show the review UI without new model calls.
+5. **Review:** Save decisions to Supabase using revision checks to prevent silent overwrites by another session.
+6. **Delete:** Remove the project's objects and metadata. Verify both storage and database state after deletion.
+
+Existing projects that were stored only on the previous ephemeral filesystem are **not automatically migrated**.
+
+## 5. Local development
+
+**Prerequisites:** Python 3.12 (recommended), Git, an OpenAI API key, an authorized OBO article index/template, and access to the configured Supabase project.
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-export OPENAI_API_KEY='YOUR_KEY'
-export APP_PASSWORD='YOUR_LONG_RANDOM_SHARED_PASSWORD'
+```
+
+Set environment variables locally (or load them from a Git-ignored `.env` using your preferred local workflow):
+
+```bash
+export OPENAI_API_KEY='YOUR_OPENAI_KEY'
+export APP_PASSWORD='YOUR_SHARED_PASSWORD'
+export SUPABASE_URL='https://YOUR_PROJECT.supabase.co'
+export SUPABASE_SECRET_KEY='YOUR_SERVER_SIDE_SECRET'
+export SUPABASE_BUCKET='obo-projects'
 export OBO_RETENTION_DAYS='5'
 python -m streamlit run frontend/app.py
 ```
 
-Do not paste real credentials into committed files. For local `.env` usage, ensure it is excluded by `.gitignore` and loaded explicitly if required by your setup.
+**Never commit actual credentials.** `.env.example` must contain placeholders only. The Supabase secret key is privileged and must never be exposed in browser-side code, logs, or downloads.
 
 ### Tests
 
@@ -93,9 +144,9 @@ Do not paste real credentials into committed files. For local `.env` usage, ensu
 python -m pytest tests
 ```
 
-Use saved test fixtures and mocked OpenAI responses for fast, repeatable regression checks. Run at least one real enquiry end-to-end before release; passing import tests alone does not verify article matching or engineering correctness. Compare representative outputs against the original notebook baselines, including LG ladder retrieval, GKS-first preference, quantity policy, and unresolved items.
+Run the Supabase-specific tests and at least one **live integration test** with a disposable project: create, process, approve, restart the app, reopen, export, and delete. Mocked tests alone do not establish that Supabase permissions or network calls work.
 
-### CLI engine test
+For standalone pipeline testing:
 
 ```bash
 python run_pipeline.py \
@@ -104,84 +155,95 @@ python run_pipeline.py \
   --output output/local-test
 ```
 
-This CLI example is for the existing runner; confirm its flags with `python run_pipeline.py --help` after future refactors.
+Check `python run_pipeline.py --help` if CLI flags change. Preserve regression fixtures from the original notebooks, including LG ladder retrieval, GKS-first preference, unresolved requirements, and quantity policy behavior.
 
-## 5. Deployment: Streamlit Community Cloud
+## 6. Supabase setup
 
-1. Push the application to a **private** GitHub repository, after confirming permission to host the proprietary catalogue/index and BOQ template.
-2. Deploy from GitHub with branch `main` and entry point `frontend/app.py`. Keep `requirements.txt` at the repository root.
-3. Select Python 3.12 if available, consistent with local testing.
-4. Configure secrets in the Community Cloud app settings (never in Git):
+1. Create a Supabase project and a **private** Storage bucket named `obo-projects` (or use the configured bucket name).
+2. In **SQL Editor**, run the repository's `supabase/setup.sql` to create the `obo_projects` metadata table and `obo_save_review` revision-aware function.
+3. Confirm Row Level Security is enabled and no broad anonymous access policy has been added. The application uses a privileged **server-side** credential; restrict who can access or rotate it.
+4. Obtain the Supabase project URL and server-side secret key (`sb_secret_...` on newer Supabase projects).
+5. Configure `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and `SUPABASE_BUCKET` in the app's server-side secrets.
+6. Test upload, listing, review save, restart/reopen, deletion, and expired-project cleanup with disposable data.
+
+The private bucket is **not** made public for the application. Do not embed the privileged key in client-side JavaScript. The Storage bucket and PostgreSQL metadata table are both required by the current integration.
+
+## 7. Streamlit Community Cloud deployment
+
+1. Use an approved **private GitHub repository**. Confirm that hosting the OBO article index and workbook template is permitted.
+2. Deploy branch `main` with entry point `frontend/app.py`; keep `requirements.txt` at repository root.
+3. Choose Python 3.12 if supported.
+4. In **Manage app → Settings → Secrets**, configure:
 
 ```toml
-OPENAI_API_KEY = "YOUR_KEY"
+OPENAI_API_KEY = "YOUR_OPENAI_KEY"
 APP_PASSWORD = "YOUR_LONG_RANDOM_SHARED_PASSWORD"
+SUPABASE_URL = "https://YOUR_PROJECT.supabase.co"
+SUPABASE_SECRET_KEY = "YOUR_SERVER_SIDE_SECRET"
+SUPABASE_BUCKET = "obo-projects"
 OBO_RETENTION_DAYS = "5"
 ```
 
-5. Test login, one real upload, progress updates, candidate descriptions, review persistence during the current instance lifetime, Excel export and manual deletion.
-6. A push to `main` normally updates the deployed application; code changes can restart the container and lose local project history.
+5. Push code changes to `main` to update the deployed application. Secrets are configured separately and should never be committed.
+6. Test login, one real enquiry, progress, exact article descriptions, approvals, reopen after reboot, export, and deletion.
 
-**Security:** Community Cloud secrets are server-side configuration, not user-facing values. Do not log secrets or send them to the browser. A shared password is only a lightweight POC gate and cannot identify individual engineers. A private GitHub repository does **not** automatically make the deployed app private; review Community Cloud sharing/access settings. Uploaded customer enquiry content is sent to the OpenAI API for processing. Obtain organizational approval before processing confidential customer data on third-party services.
+**Storage distinction:** Community Cloud's filesystem is ephemeral. Supabase preserves **completed and successfully uploaded** project data across Streamlit restarts. In-progress jobs still use local temporary files and can be interrupted by restarts or disconnections; there is no durable background queue or automatic job recovery.
 
-## 6. Project storage and five-day retention
+## 8. Retention and deletion
 
-**Current implementation: temporary local filesystem.** Uploaded enquiries, JSON outputs and approval state may disappear on restart, sleep or redeployment. `OBO_RETENTION_DAYS=5` is a best-effort policy: cleanup runs during authenticated app usage, not at a guaranteed wall-clock time. It is not a backup or a compliance-grade retention/deletion guarantee.
+- `OBO_RETENTION_DAYS=5` sets the intended retention period from project creation.
+- Automatic cleanup is **best-effort** when authenticated users access the app. It is **not** an independently scheduled five-day deletion guarantee.
+- Manual deletion removes the selected project's stored objects and metadata; verify results in both Supabase Storage and the `obo_projects` table.
+- For guaranteed expiry, add a scheduled server-side cleanup task with logging, retries, and verification. Avoid running destructive cleanup with unrestricted object prefixes.
+- Supabase backups, logs, and provider-level retention may follow separate policies; object deletion should not be represented as guaranteed erasure from every backup.
 
-Manual deletion removes the selected managed project's enquiry and output folders. Review state is saved after engineer decisions, with revision checks to avoid silent overwrites between browser sessions. Do not treat this as a transactional multi-user database.
+## 9. Security and privacy
 
-### Recommended persistent-storage upgrade
+- The shared application password is a **POC access gate**, not individual authentication. Engineers cannot be attributed to unique identities.
+- Keep the GitHub repository private and review Community Cloud's own app-sharing settings; repository privacy does not automatically restrict the app URL.
+- OpenAI and Supabase credentials are server-side secrets. Never print them or return them to the browser.
+- Uploaded customer enquiries are sent to the OpenAI API for processing and stored in Supabase. Obtain appropriate organizational authorization and apply relevant data-handling requirements.
+- Restrict access to the Supabase project dashboard and secret keys. Rotate a key if exposed.
+- Use unique project identifiers, validate paths/prefixes, and test deletion isolation between projects.
+- Project revision checks help avoid overwrites; this is not a complete multi-user audit trail.
 
-For Community Cloud, use a **private external object-storage bucket**, e.g. Supabase Storage, plus a small metadata/locking strategy. Do **not** rely on `data/output` as durable storage. A storage migration is **not implemented in this POC**.
+## 10. Excel export behavior
 
-Suggested object keys:
+The exporter reuses the original OBO workbook's cover, BOQ, and T&C worksheets, aiming to preserve header styles and fonts. It fills the project name, leaves the unknown customer address blank, and writes technical fields only:
 
-```text
-projects/{project_id}/project.json
-projects/{project_id}/enquiry/customer_enquiry.xlsx
-projects/{project_id}/stage1/...
-projects/{project_id}/stage2/...
-projects/{project_id}/review_state.json
-```
+| Customer Specification | Article type | Article No | OBO Description | Total Quantity |
+|---|---|---|---|---|
 
-Introduce a `ProjectStore` interface with local and cloud implementations. Preserve existing `create`, `get`, `update`, `list_projects`, `paths`/result-loading, `save_review`, `load_review_state`, `delete_project`, and `cleanup_expired` behavior, but replace direct path access with storage reads/downloads or short-lived job-local working directories. Store object references, not local absolute paths, in project metadata.
+Quantity units are retained. No pricing calculation is performed. The exporter includes approved main articles and explicitly approved additional components only.
 
-Use a **server-side service credential** in Streamlit secrets and a **private bucket**; never expose a privileged key to the browser. Use object version checks or a transactional metadata store for concurrent edits. Schedule cleanup externally (for example, a daily scheduled job) and verify that all objects under an expired project prefix are removed. Test migration and deletion on disposable projects before production use.
+The original workbook contains legacy drawing and Excel validation features that `openpyxl` may not preserve. **Pixel-identical template fidelity is not guaranteed.** Visually verify representative exported workbooks before issuing formal offers. Existing T&C wording is retained, not newly approved.
 
-See the companion `PERSISTENT_STORAGE_PLAN.md` for a practical rollout checklist.
+## 11. Safe maintenance and handover
 
-## 7. Export behavior and limitations
+1. **Preserve engineering behavior:** Keep Stage 1/2 prompts, retrieval, matching, and quantity rules unchanged during UI/storage-only work unless a tested engineering change is intended.
+2. **Protect data contracts:** If Stage 2 JSON fields change, update the review adapter, exporter, and tests together.
+3. **Verify catalogue identity:** Article number, type, description, and unit must refer to the same record.
+4. **Protect review decisions:** Do not overwrite saved approvals when reloading AI results; retain revision checks.
+5. **Test multi-article cases:** Distinguish alternative primary articles from additional components; never invent accessory quantities.
+6. **Test persistence:** Create, complete, reopen after restart, edit, delete, and expire a project; test simultaneous edits.
+7. **Test export:** Project name, blank address, styles, T&C, units, approved-only rows, and no prices.
+8. **Keep secrets and customer data out of Git:** Inspect staged changes before every push.
+9. **Document versions:** Record changes to catalogue/index, model configuration, storage schema, and export template.
 
-The exporter reuses the original workbook's BOQ/cover/T&C worksheets and attempts to preserve styles and fonts. It clears sample address and stale offer details, writes approved technical article lines and quantities, and does not compute prices. Confirm that quantities have appropriate units and that customer quoted quantities are not silently substituted with rounded supply pieces.
+## 12. Known limitations and roadmap
 
-The source workbook contains legacy WMF drawings and Excel validation extensions; `openpyxl` may not preserve all such features. **Pixel-identical export fidelity is not guaranteed.** Visually inspect representative workbooks in Excel before issuing formal offers. Existing T&C wording is retained, not newly approved commercial terms.
-
-## 8. Developer handover / safe change process
-
-1. **Preserve engine behavior:** Avoid editing Stage 1/2 prompts, article retrieval or quantity logic while making frontend changes. Capture before/after regression outputs if changes are necessary.
-2. **Update data contracts deliberately:** If Stage 2 JSON fields change, update `review_data.py`, tests and exporter together.
-3. **Validate article identity:** The selected article number, article type, enhanced description and unit must refer to the same catalogue record.
-4. **Protect engineer decisions:** Never overwrite approved selections by rerunning the AI without an explicit reset or migration strategy.
-5. **Test multiple components:** Alternatives vs additional parts, missing quantities, unresolved requirements, and duplicate components.
-6. **Test security and retention:** Secret handling, project path validation, concurrent edits, manual deletion and expiry.
-7. **Test the workbook:** Project name, blank address, fonts/styles, T&C preservation, unit labels and approved-only export.
-8. **Keep documentation current:** Record changes to data schemas, deployment configuration, storage location and model/index versions.
-
-## 9. Known limitations and roadmap
-
-| Area | Current behavior | Future improvement |
+| Area | Current state | Future improvement |
 |---|---|---|
-| Inputs | Excel `.xlsx` | PDF ingestion with source traceability |
-| Authentication | Shared password | Individual sign-in and authorization |
-| Storage | Ephemeral local folders | Private persistent object storage |
-| Cleanup | On authenticated visits | Scheduled, auditable retention job |
-| AI processing | In-process/background thread | Durable job queue for long tasks |
-| Pricing | Not implemented | Authorized price-list integration |
-| Export fidelity | Best effort with `openpyxl` | Formal template regression/visual QA |
-| Audit | Basic review state | User-attributed history and catalogue/model versioning |
+| Input | `.xlsx` | PDF ingestion with source traceability |
+| Authentication | Shared password | Individual login, authorization, audit identity |
+| Project persistence | Supabase Storage + PostgreSQL metadata | Operational monitoring and recovery workflows |
+| Retention | Cleanup on authenticated visits | Scheduled, auditable cleanup |
+| Processing | In-process background thread | Durable job queue, retries, recovery |
+| Review concurrency | Revision-aware saving | User-attributed edit history |
+| Pricing | Not implemented | Approved price-list integration |
+| Excel fidelity | Best-effort `openpyxl` | Automated workbook fidelity and visual QA |
+| Engineering assurance | Human review required | Expanded regression fixtures and technical verification |
 
-## 10. Ownership and operational cautions
+## 13. Ownership
 
-This is a proof of concept for engineering assistance. Product suitability, coating standards, load capacity, installation accessories and customer acceptance require human verification. Do not use the output as an automatically approved commercial or engineering offer.
-
-Before handover, document the repository owner, Cloud app administrator, OpenAI project owner, catalogue update procedure and authorized data-retention policy in a private internal handover record (not in public README or committed secrets).
+Before handover, maintain a **private internal operations record** with the GitHub repository owner, Streamlit administrator, Supabase administrator, OpenAI project owner, catalogue/index update procedure, and approved retention/security policies. Do not place actual credentials in this README.
