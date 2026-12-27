@@ -1,0 +1,37 @@
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+**/secrets.toml
+*.pem
+*.key
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Uploaded enquiries and generated project data
+/enquiries/
+/output/
+/data/enquiries/
+/data/output/
+**/review_state.json
+**/project.json
+
+# Local files and OS artifacts
+.DS_Store
+.idea/
+.vscode/
+*.log
+*.tmp
+
+# Notebook checkpoints
+.ipynb_checkpoints/
