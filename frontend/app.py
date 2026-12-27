@@ -71,7 +71,7 @@ def sign_in():
 def load_review(folder: Path):
     offer = load_json(folder / "stage2" / "stage2_offer_review.json")
     shortlists = load_json(folder / "stage2" / "candidate_shortlists.json")
-    review, choices = prepare_review(offer, shortlists)
+    review, choices = prepare_review(offer, shortlists, ROOT / "data" / "obo_article_index.npz")
     st.session_state.review = review
     st.session_state.choices = choices
     st.session_state.details = {r["requirement_id"]: r for r in offer}
@@ -264,7 +264,7 @@ def review_dialog(rid):
     )
     if selected:
         candidate = choices[selected]
-        st.caption(candidate.get("enhanced_description") or candidate.get("original_description") or "No description available")
+        st.caption(candidate.get("enhanced_description") or candidate.get("original_description") or "No verified catalogue description available")
         if candidate.get("uom"):
             st.caption(f"Article catalogue unit: {candidate['uom']}")
     with st.form(f"edit_{rid}"):

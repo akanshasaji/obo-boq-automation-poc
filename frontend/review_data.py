@@ -1,6 +1,9 @@
 """Pure review adapter: no OpenAI calls or Streamlit dependencies."""
 import json
+from functools import lru_cache
 from pathlib import Path
+
+import numpy as np
 import pandas as pd
 
 
@@ -8,8 +11,34 @@ def load_json(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
 
 
-def prepare_review(offer_rows, candidate_shortlists):
+@lru_cache(maxsize=4)
+def load_article_catalogue(index_path):
+    """Read the canonical article records from the existing NPZ index once."""
+    with np.load(index_path, allow_pickle=False) as index:
+        articles = json.loads(str(index["articles_json"].item()))
+    return {str(item["article_number"]).strip(): item for item in articles}
+
+
+def catalogue_candidate(candidate, catalogue):
+    """Use the selected article number to obtain its own catalogue identity."""
+    number = str(candidate.get("article_number", "")).strip()
+    canonical = catalogue.get(number)
+    if canonical is None:
+        # Do not present another article's possibly incorrect shortlist description.
+        return {**candidate, "enhanced_description": "", "original_description": "",
+                "article_type": candidate.get("article_type", ""),
+                "catalogue_verified": False}
+    return {**candidate,
+            "article_type": canonical.get("article_type", ""),
+            "enhanced_description": canonical.get("enhanced_description", ""),
+            "original_description": canonical.get("original_description", ""),
+            "uom": canonical.get("uom", ""),
+            "catalogue_verified": True}
+
+
+def prepare_review(offer_rows, candidate_shortlists, article_index_path=None):
     rows, choices = [], {}
+    catalogue = load_article_catalogue(str(Path(article_index_path).resolve())) if article_index_path else None
     for r in offer_rows:
         rid = r['requirement_id']
         pool = candidate_shortlists.get(rid, {})
@@ -23,6 +52,10 @@ def prepare_review(offer_rows, candidate_shortlists):
             no = str(part.get('article_number', '')).strip()
             if no and no not in candidates:
                 candidates[no] = {'article_number': no, 'article_type': part.get('article_type', ''), 'enhanced_description': part.get('supply_evidence', '')}
+        # Canonical catalogue fields override any mismatched shortlist descriptions.
+        if catalogue is not None:
+            candidates = {number: catalogue_candidate(item, catalogue)
+                          for number, item in candidates.items()}
         choices[rid] = candidates
         primary = next((str(p.get('article_number', '')).strip() for p in r.get('parts', []) if p.get('article_number')), '')
         qtys = r.get('customer_quantities') or []
@@ -51,6 +84,8 @@ def prepare_review(offer_rows, candidate_shortlists):
 def apply_article(df, choices, requirement_id, article_no):
     if article_no not in choices.get(requirement_id, {}):
         raise ValueError('Article must be selected from the validated candidate list')
+    if choices[requirement_id][article_no].get('catalogue_verified') is False:
+        raise ValueError('Article not verified in the article index')
     result = df.copy()
     mask = result['Requirement ID'] == requirement_id
     candidate = choices[requirement_id][article_no]
@@ -72,6 +107,8 @@ def validate_review(df, choices):
         no = str(row['Article No']).strip()
         if no not in choices.get(rid, {}):
             errors.append(f'{rid}: article not in validated candidate list')
+        elif choices[rid][no].get('catalogue_verified') is False:
+            errors.append(f'{rid}: article not verified in catalogue')
         qty = pd.to_numeric(row['Total Quantity'], errors='coerce')
         if pd.isna(qty) or qty <= 0:
             errors.append(f'{rid}: positive quantity required')
