@@ -28,14 +28,19 @@ def _export_rows(review):
     for _, r in review.iterrows():
         if r['Status'] != 'Approved':
             continue
-        rows.append((r['Customer Specification'], r['Article type'], str(r['Article No']), r['OBO Description'], float(r['Total Quantity'])))
+        unit = str(r.get('Unit (review only)') or '').strip()
+        quantity = float(r['Total Quantity'])
+        formatted = f"{quantity:g} {unit}" if unit else quantity
+        rows.append((r['Customer Specification'], r['Article type'], str(r['Article No']), r['OBO Description'], formatted))
         for item in _extras(r.get('Additional Components', '')):
             if not item.get('included'):
                 continue
             quantity = float(item['quantity'])
             if quantity <= 0:
                 raise ValueError('Additional component quantities must be positive')
-            rows.append((r['Customer Specification'], item['article_type'], str(item['article_number']), item['description'], quantity))
+            unit = str(item.get('unit') or '').strip()
+            formatted = f'{quantity:g} {unit}' if unit else quantity
+            rows.append((r['Customer Specification'], item['article_type'], str(item['article_number']), item['description'], formatted))
     return rows
 
 

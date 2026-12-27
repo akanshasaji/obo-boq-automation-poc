@@ -96,6 +96,23 @@ def load_review_state(project_id):
     return json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
 
 
+def delete_project(project_id):
+    """Delete one managed project and its enquiry, never arbitrary filesystem paths."""
+    out, enquiry = paths(project_id)
+    metadata = get(project_id)  # Must be a registered project.
+    if metadata.get('id') != project_id:
+        raise ValueError('Project identity mismatch')
+    if metadata.get('status') == 'processing':
+        raise RuntimeError('Cannot delete a project while it is processing')
+    for target, root in ((out, OUTPUT_ROOT), (enquiry, ENQUIRY_ROOT)):
+        root = root.resolve()
+        if target.is_symlink() or target.resolve().parent != root:
+            raise ValueError('Unsafe project path')
+    shutil.rmtree(out)
+    if enquiry.exists():
+        shutil.rmtree(enquiry)
+
+
 def cleanup_expired(reference=None):
     """Delete only managed projects older than retention, never processing projects."""
     reference = reference or now()

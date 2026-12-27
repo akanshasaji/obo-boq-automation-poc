@@ -129,6 +129,25 @@ def header():
     st.divider()
 
 
+@st.dialog("Delete project")
+def delete_project_dialog(project_id, project_name):
+    st.warning(f"Delete **{project_name}** permanently? The enquiry, generated suggestions and saved approvals will be removed.")
+    st.caption("This action cannot be undone.")
+    left, right = st.columns(2)
+    if left.button("Cancel", use_container_width=True):
+        st.rerun()
+    if right.button("Delete permanently", type="primary", use_container_width=True):
+        try:
+            store.delete_project(project_id)
+        except (ValueError, OSError, RuntimeError) as exc:
+            st.error(f"Deletion failed: {exc}")
+            return
+        if st.session_state.get("project_id") == project_id:
+            st.session_state.project_id = None
+            st.session_state.review = None
+        st.rerun()
+
+
 def dashboard_view():
     st.title("Projects")
     st.caption(f"Recent BOQs · Projects are automatically deleted {store.RETENTION_DAYS} days after creation")
@@ -143,7 +162,7 @@ def dashboard_view():
         st.info("No saved projects yet. Create one to get started.")
     for project in projects:
         with st.container(border=True):
-            name_col, status_col, action_col = st.columns([4, 2, 1])
+            name_col, status_col, action_col, delete_col = st.columns([4, 2, 1, 1])
             name_col.markdown(f"**{project['name']}**")
             name_col.caption(project.get('created_at', '')[:16].replace('T', ' ') + ' UTC')
             status_col.write(project.get('status', 'unknown').capitalize())
@@ -156,6 +175,8 @@ def dashboard_view():
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Could not open project: {exc}")
+            if delete_col.button("Delete", key=f"delete_{project['id']}", disabled=project.get("status") == "processing"):
+                delete_project_dialog(project["id"], project["name"])
 
 
 def project_view():
@@ -233,17 +254,24 @@ def review_dialog(rid):
         st.warning(row["Warnings"])
     if details.get("solution_type") == "unresolved":
         st.info("This requirement was unresolved by Stage 2. Any candidate must be technically checked before approval.")
+    existing = str(row["Article No"])
+    options = [""] + list(choices)
+    default = options.index(existing) if existing in options else 0
+    selected = st.selectbox(
+        "OBO article", options, index=default,
+        key=f"selected_article_{rid}",
+        format_func=lambda n: "Select an article" if not n else f"{choices[n].get('article_type', '')} · {n}",
+    )
+    if selected:
+        candidate = choices[selected]
+        st.caption(candidate.get("enhanced_description") or candidate.get("original_description") or "No description available")
+        if candidate.get("uom"):
+            st.caption(f"Article catalogue unit: {candidate['uom']}")
     with st.form(f"edit_{rid}"):
-        numbers = list(choices)
-        existing = str(row["Article No"])
-        options = [""] + numbers
-        default = options.index(existing) if existing in options else 0
-        selected = st.selectbox("OBO article", options, index=default, format_func=lambda n: "Select an article" if not n else f"{choices[n].get('article_type','')} · {n}")
-        if selected:
-            st.caption(choices[selected].get("enhanced_description") or choices[selected].get("original_description") or "")
         current_qty = pd.to_numeric(row["Total Quantity"], errors="coerce")
         qty = st.number_input("Total quantity", min_value=0.0, value=float(current_qty) if pd.notna(current_qty) else 0.0, step=1.0)
-        st.caption(f"Customer unit: {row['Unit (review only)'] or 'unspecified'}")
+        unit = str(row.get("Unit (review only)") or "").strip()
+        st.caption(f"Customer quantity unit: {unit or 'unspecified'}")
         with st.expander("Technical reasoning and other considerations"):
             st.write(details.get("selection_reason") or "No reasoning provided.")
             for field, label in [("deviations", "Deviations"), ("review_questions", "Review questions")]:
@@ -277,8 +305,10 @@ def review_dialog(rid):
                 old = existing_extras.get(number, {})
                 st.markdown(f"**{candidate.get('article_type') or part.get('article_type') or number}** · {number}")
                 included = st.checkbox("Include this component", value=bool(old.get('included', False)), key=f"inc_{rid}_{number}")
+                component_unit = str(old.get('unit') or candidate.get('uom') or part.get('uom') or '').strip()
+                st.caption(f"Unit: {component_unit or 'not specified — confirm before approval'}")
                 quantity = st.number_input("Component quantity", min_value=0.0, value=float(old.get('quantity') or 0), step=1.0, key=f"component_qty_{rid}_{number}")
-                additional.append(dict(article_number=number, article_type=candidate.get('article_type') or part.get('article_type') or '', description=candidate.get('original_description') or candidate.get('enhanced_description') or part.get('supply_evidence') or '', quantity=quantity, included=included))
+                additional.append(dict(article_number=number, article_type=candidate.get('article_type') or part.get('article_type') or '', description=candidate.get('enhanced_description') or candidate.get('original_description') or part.get('supply_evidence') or '', quantity=quantity, unit=component_unit, included=included))
         if not suggested_parts:
             st.caption("No assembly components were proposed by Stage 2.")
         decision = st.radio("Decision", ["Needs review", "Approved", "Rejected"], index=["Needs review", "Approved", "Rejected"].index(row["Status"]), horizontal=True)
@@ -340,8 +370,10 @@ def review_view():
             cols[0].caption(description[:190] + ("…" if len(description) > 190 else ""))
             cols[1].markdown(f"**{row['Article type'] or 'No selection'}**")
             cols[1].caption(str(row["Article No"] or "Unresolved"))
-            cols[2].markdown(f"**{row['Total Quantity'] if pd.notna(row['Total Quantity']) else '—'}**")
-            cols[2].caption(f"{row['Unit (review only)']} · {row['Status']}")
+            quantity_label = str(row['Total Quantity']) if pd.notna(row['Total Quantity']) else '—'
+            unit_label = str(row.get('Unit (review only)') or '').strip()
+            cols[2].markdown(f"**{quantity_label} {unit_label}**")
+            cols[2].caption(str(row['Status']))
             if cols[3].button("Review", key=f"review_{rid}", use_container_width=True):
                 review_dialog(rid)
     st.divider()

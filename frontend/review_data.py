@@ -34,7 +34,7 @@ def prepare_review(offer_rows, candidate_shortlists):
             'Customer Specification': r.get('original_description', ''),
             'Article No': primary,
             'Article type': item.get('article_type') or next((p.get('article_type', '') for p in r.get('parts', []) if str(p.get('article_number')) == primary), ''),
-            'OBO Description': item.get('original_description') or item.get('enhanced_description', ''),
+            'OBO Description': item.get('enhanced_description') or item.get('original_description', ''),
             'Total Quantity': qty,
             'Unit (review only)': unit,
             'Status': 'Needs review',
@@ -56,7 +56,9 @@ def apply_article(df, choices, requirement_id, article_no):
     candidate = choices[requirement_id][article_no]
     result.loc[mask, 'Article No'] = article_no
     result.loc[mask, 'Article type'] = candidate.get('article_type', '')
-    result.loc[mask, 'OBO Description'] = candidate.get('original_description') or candidate.get('enhanced_description', '')
+    result.loc[mask, 'OBO Description'] = candidate.get('enhanced_description') or candidate.get('original_description', '')
+    if candidate.get('uom') and not str(result.loc[mask, 'Unit (review only)'].iloc[0] or '').strip():
+        result.loc[mask, 'Unit (review only)'] = candidate['uom']
     result.loc[mask, 'Status'] = 'Needs review'
     return result
 
