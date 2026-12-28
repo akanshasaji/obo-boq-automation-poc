@@ -244,6 +244,3 @@ The original workbook contains legacy drawing and Excel validation features that
 | Excel fidelity | Best-effort `openpyxl` | Automated workbook fidelity and visual QA |
 | Engineering assurance | Human review required | Expanded regression fixtures and technical verification |
 
-## 13. Ownership
-
-Before handover, maintain a **private internal operations record** with the GitHub repository owner, Streamlit administrator, Supabase administrator, OpenAI project owner, catalogue/index update procedure, and approved retention/security policies. Do not place actual credentials in this README.
