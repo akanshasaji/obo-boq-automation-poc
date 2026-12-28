@@ -46,8 +46,7 @@ def init():
 def sign_in():
     if st.session_state.get("authenticated"):
         return True
-    st.title("OBO BOQ Studio")
-    st.caption("Engineering quotation assistant · Internal proof of concept")
+
     expected = os.getenv("APP_PASSWORD")
     if not expected:
         try:
@@ -57,14 +56,32 @@ def sign_in():
     if not expected:
         st.error("APP_PASSWORD is not configured on this server.")
         st.stop()
-    with st.form("login"):
-        password = st.text_input("Shared access password", type="password")
-        submitted = st.form_submit_button("Sign in", type="primary")
-    if submitted:
-        if hmac.compare_digest(password, expected):
-            st.session_state.authenticated = True
-            st.rerun()
-        st.error("Incorrect password")
+
+    # Only the login view uses a narrow, centered layout.
+    st.markdown("""<style>
+    .block-container {max-width:1180px;padding-top:3.5rem}
+    div[data-testid="stForm"] {border:1px solid #e5e5e5;border-radius:16px;
+        background:#ffffff;padding:1.6rem 1.8rem 1.4rem;
+        box-shadow:0 12px 34px rgba(25,25,25,.045)}
+    </style>""", unsafe_allow_html=True)
+    _, center, _ = st.columns([1, 1.45, 1])
+    with center:
+        logo = ROOT / "frontend" / "assets" / "obo_logo.png"
+        if logo.exists():
+            _, logo_col, _ = st.columns([1, 1.1, 1])
+            with logo_col:
+                st.image(str(logo), use_container_width=True)
+        st.markdown("<h2 style='text-align:center;margin-bottom:0'>Welcome back</h2>", unsafe_allow_html=True)
+        st.markdown("<p style='text-align:center;color:#777;margin-top:.25rem'>Sign in to OBO BOQ Studio</p>", unsafe_allow_html=True)
+        with st.form("login"):
+            password = st.text_input("Access password", type="password", placeholder="Enter your password")
+            submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
+        if submitted:
+            if hmac.compare_digest(password, expected):
+                st.session_state.authenticated = True
+                st.rerun()
+            st.error("Incorrect password")
+        st.markdown("<p style='text-align:center;color:#999;font-size:.8rem;margin-top:1.5rem'>Authorized OBO personnel only · Internal proof of concept</p>", unsafe_allow_html=True)
     return False
 
 
