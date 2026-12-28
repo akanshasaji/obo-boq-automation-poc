@@ -79,7 +79,8 @@ obo-boq-automation-poc/
 │   ├── pipeline.py             # Orchestrates Stage 1 and Stage 2
 │   ├── stage1/                 # Extraction functions, models, constants
 │   ├── stage2/                 # Matching functions, models, constants
-│   └── stage1.py               # Legacy/compatibility file; inspect before removing
+│   ├── stage1/__init__.py      # Stage 1 public API re-exports
+│   └── stage2/__init__.py      # Stage 2 public API re-exports
 ├── supabase/
 │   └── setup.sql               # Database schema and atomic review-revision function
 ├── data/
